@@ -1,0 +1,6 @@
+{
+  "name": "Dungeon Runner Visualizer",
+  "description": "Autonomous Foundry VTT-style 2D procedural dungeon visualizer with braided mazes, raycast fog of war, torchlight, custom PNG assets, and smooth camera.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
