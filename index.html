@@ -1316,6 +1316,13 @@
               <button
                 type="button"
                 class="reset-mini"
+                id="defaultAudioBtn"
+                title="Вернуть трек по умолчанию"
+                aria-label="Вернуть трек по умолчанию"
+              >↺</button>
+              <button
+                type="button"
+                class="reset-mini"
                 id="clearAudioBtn"
                 title="Убрать аудиофайл"
                 aria-label="Убрать аудиофайл"
@@ -1338,6 +1345,14 @@
                 <span id="audioCurTime">0:00</span>
                 <span id="audioDurTime">0:00</span>
               </div>
+            </div>
+
+            <div class="control-group">
+              <div class="control-label-row">
+                <label class="control-label" for="volumeSlider">Громкость</label>
+                <span class="control-value" id="volumeValue">70%</span>
+              </div>
+              <input type="range" id="volumeSlider" min="0" max="100" step="1" value="70" />
             </div>
 
             <div class="bpm-row">
@@ -1841,7 +1856,7 @@
             <div class="fx-item">
               <div class="fx-head">
                 <label class="fx-check-label" for="fxShakeCheck">
-                  <input type="checkbox" id="fxShakeCheck" checked />
+                  <input type="checkbox" id="fxShakeCheck" checked/>
                   <span>Дрожание от преследователя</span>
                 </label>
                 <span class="control-value" id="fxShakeValue">60%</span>
@@ -2053,6 +2068,7 @@
           decorFurniture: true,
           decorStyle: "classic", // "classic" | "moss" | "frost" | "blood"
           // Stage 2: Autonomous AI, Audio & BPM Sync, OBS
+          volume: 0.7,
           bpm: 124,
           subdivision: 1, // 2 = 1/2 beat, 1 = 1 beat, 0.5 = 2 beats
           offsetMs: 0,
@@ -4962,17 +4978,27 @@
        * 9D. AUDIO ENGINE & STRICT BPM SYNCHRONIZATION
        * ====================================================================== */
       const AudioEngine = (() => {
+        const DEFAULT_TRACK_URL =
+          "/assets/aistudio/No_Signal__Full_Ver._Slowed___Bass_Boosted__2dda19ca.mp3";
+        const DEFAULT_TRACK_NAME = "No Signal (Slowed & Bass Boosted)";
+
         let audioEl = null;
         let objectUrl = null;
         let virtualTime = 0;
         let tapTimestamps = [];
         let tapResetTimer = null;
 
+        function clampVolume(v) {
+          const n = Number(v);
+          if (!Number.isFinite(n)) return 0.7;
+          return Math.max(0, Math.min(1, n));
+        }
+
         function ensureAudio() {
           if (audioEl) return audioEl;
           audioEl = new Audio();
           audioEl.preload = "auto";
-          audioEl.crossOrigin = "anonymous";
+          audioEl.volume = clampVolume(State.config.volume);
           audioEl.addEventListener("loadedmetadata", () => {
             State.playback.duration = Number.isFinite(audioEl.duration) ? audioEl.duration : 0;
             Hooks.emit("audioMeta");
@@ -4984,12 +5010,48 @@
           return audioEl;
         }
 
+        function setVolume(vol) {
+          const clamped = clampVolume(vol);
+          State.config.volume = clamped;
+          if (audioEl) {
+            audioEl.volume = clamped;
+          }
+          return clamped;
+        }
+
         function formatTime(sec) {
           if (!Number.isFinite(sec) || sec < 0) return "0:00";
           const total = Math.floor(sec);
           const m = Math.floor(total / 60);
           const s = total % 60;
           return `${m}:${String(s).padStart(2, "0")}`;
+        }
+
+        function loadUrl(url, displayName) {
+          if (!url) return;
+          const el = ensureAudio();
+          if (objectUrl) {
+            URL.revokeObjectURL(objectUrl);
+            objectUrl = null;
+          }
+          el.pause();
+          el.volume = clampVolume(State.config.volume);
+          el.src = url;
+          el.load();
+          State.playback.hasAudio = true;
+          State.playback.currentTime = 0;
+          State.playback.duration = 0;
+          State.playback.lastStepIndex = -1;
+          State.playback.lastStalkerStepIndex = -1;
+          State.playback.lastBeatIndex = -1;
+          virtualTime = 0;
+          State.playback.playing = false;
+          Hooks.emit("audioLoaded", { name: displayName || url });
+          Hooks.emit("playbackStateChanged", { playing: false });
+        }
+
+        function loadDefaultTrack() {
+          loadUrl(DEFAULT_TRACK_URL, DEFAULT_TRACK_NAME);
         }
 
         function loadFile(file) {
@@ -5000,13 +5062,17 @@
             objectUrl = null;
           }
           objectUrl = URL.createObjectURL(file);
+          el.pause();
+          el.volume = clampVolume(State.config.volume);
           el.src = objectUrl;
           el.load();
           State.playback.hasAudio = true;
           State.playback.currentTime = 0;
           State.playback.duration = 0;
           State.playback.lastStepIndex = -1;
+          State.playback.lastStalkerStepIndex = -1;
           State.playback.lastBeatIndex = -1;
+          virtualTime = 0;
           State.playback.playing = false;
           Hooks.emit("audioLoaded", { name: file.name });
           Hooks.emit("playbackStateChanged", { playing: false });
@@ -5206,8 +5272,13 @@
         }
 
         return {
+          DEFAULT_TRACK_URL,
+          DEFAULT_TRACK_NAME,
+          loadUrl,
+          loadDefaultTrack,
           loadFile,
           clearFile,
+          setVolume,
           play,
           pause,
           togglePlay,
@@ -6930,6 +7001,7 @@
           cfg.decorFurniture = typeof src.decorFurniture === "boolean" ? src.decorFurniture : DEFAULT_CONFIG.decorFurniture;
           cfg.decorStyle = oneOf(src.decorStyle, ["classic", "moss", "frost", "blood"], DEFAULT_CONFIG.decorStyle);
 
+          cfg.volume = clampNum(src.volume, 0, 1, DEFAULT_CONFIG.volume);
           cfg.bpm = clampNum(src.bpm, 40, 240, DEFAULT_CONFIG.bpm);
           cfg.subdivision = oneOf(Number(src.subdivision), [2, 1, 0.5], DEFAULT_CONFIG.subdivision);
           cfg.offsetMs = Math.round(clampNum(src.offsetMs, -500, 500, DEFAULT_CONFIG.offsetMs));
@@ -7488,6 +7560,13 @@
             audioFileInput.value = "";
           });
 
+          const defaultAudioBtn = document.getElementById("defaultAudioBtn");
+          defaultAudioBtn.addEventListener("click", () => {
+            AudioEngine.loadDefaultTrack();
+            audioCurTime.textContent = "0:00";
+            audioDurTime.textContent = "0:00";
+          });
+
           clearAudioBtn.addEventListener("click", () => {
             AudioEngine.clearFile();
             audioProgress.value = "0";
@@ -7495,6 +7574,15 @@
             updateSliderFill(audioProgress);
             audioCurTime.textContent = "0:00";
             audioDurTime.textContent = "0:00";
+          });
+
+          const volumeSlider = document.getElementById("volumeSlider");
+          const volumeValue = document.getElementById("volumeValue");
+          volumeSlider.addEventListener("input", () => {
+            const v = Number(volumeSlider.value);
+            volumeValue.textContent = `${v}%`;
+            updateSliderFill(volumeSlider);
+            AudioEngine.setVolume(v / 100);
           });
 
           let isSeekingAudio = false;
@@ -8289,6 +8377,8 @@
 
             // Audio & BPM
             fullscreenCheck.checked = State.config.fullscreenOnStart;
+            const volPct = Math.round(AudioEngine.setVolume(State.config.volume) * 100);
+            setSlider(volumeSlider, volumeValue, volPct, `${volPct}%`);
             bpmInput.value = String(State.config.bpm);
             subdivBtns.forEach((b) => b.classList.toggle("active", Number(b.dataset.subdiv) === Number(State.config.subdivision)));
             setSlider(offsetSlider, offsetValue, State.config.offsetMs, `${State.config.offsetMs} мс`);
@@ -8629,6 +8719,7 @@
           Renderer.initDustMotes();
           SpeechBubble.init();
           UI.bind();
+          AudioEngine.loadDefaultTrack();
           PlayerController.bind();
           MapGenerator.generate(State.config);
           UI.refreshStats();
